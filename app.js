@@ -8,7 +8,7 @@
   // s: { itemId: "p" (printed) | "d" (done) }  at: { itemId: time of last change }
   var state = { s: {}, at: {}, batch: {}, tab: BOOKS[0].id, theme: "auto", open: {} };
   try { var saved = JSON.parse(localStorage.getItem(KEY) || "null"); if (saved && typeof saved === "object") state = Object.assign(state, saved); } catch (e) {}
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} if (window.WTSync) window.WTSync.changed(); }
 
   // ---------- page map ----------
   BOOKS.forEach(function (b) {
@@ -192,7 +192,10 @@
       try {
         var o = JSON.parse(decodeURIComponent(escape(atob(document.getElementById("bIn").value.trim()))));
         if (!o || typeof o.s !== "object") throw new Error();
-        state.s = o.s; state.at = o.at || {}; state.batch = o.batch || {}; save(); render(); m.textContent = "Restored.";
+        // a restore counts as a fresh change on every item, so it wins when syncing
+        var now = Date.now(), at = {};
+        Object.keys(state.s).concat(Object.keys(o.s)).forEach(function (k) { at[k] = now; });
+        state.s = o.s; state.at = at; state.batch = o.batch || {}; save(); render(); m.textContent = "Restored.";
       } catch (e) { m.textContent = "That code didn't work. Copy the whole code and try again."; }
     });
     document.getElementById("bClose").addEventListener("click", function () { panel.hidden = true; });
@@ -203,11 +206,147 @@
     ra.innerHTML = '<button class="linkbtn" type="button" id="rBtn">Start over</button>';
     document.getElementById("rBtn").addEventListener("click", function () {
       ra.innerHTML = '<span class="confirm">Clear all marks for both books? <button class="btn small danger" type="button" id="rYes">Yes, clear</button><button class="btn ghost small" type="button" id="rNo">Cancel</button></span>';
-      document.getElementById("rYes").addEventListener("click", function () { state.s = {}; state.at = {}; save(); resetBtn(); render(); });
+      // clear by recording an empty mark with a time, so the other device clears too when it syncs
+      document.getElementById("rYes").addEventListener("click", function () { var now = Date.now(); Object.keys(state.s).forEach(function (k) { state.at[k] = now; }); state.s = {}; save(); resetBtn(); render(); });
       document.getElementById("rNo").addEventListener("click", resetBtn);
     });
   }
   resetBtn();
 
+  // ---------- sync between devices (through a private GitHub repo) ----------
+  // Each device keeps its own copy and syncs a progress.json file in the
+  // private repo. Changes merge item by item: the most recent change wins.
+  var SKEY = "workbook-tracker-sync";
+  var cfg = null;
+  try { cfg = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) {}
+  var sha = null, busy = Promise.resolve(), pushTimer = null, lastSync = null, syncErr = "";
+  var chip = document.getElementById("syncChip");
+
+  function b64enc(str) { return btoa(unescape(encodeURIComponent(str))); }
+  function b64dec(str) { return decodeURIComponent(escape(atob(str.replace(/\s/g, "")))); }
+  function api(method, body) {
+    return fetch((window.WT_API_BASE || "https://api.github.com") + "/repos/" + cfg.repo + "/contents/progress.json", {
+      method: method, cache: "no-store",
+      headers: { "Authorization": "Bearer " + cfg.token, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+      body: body ? JSON.stringify(body) : undefined
+    });
+  }
+  function merge(a, b) {
+    var s = {}, at = {}, keys = {};
+    [a.s, a.at, b.s, b.at].forEach(function (o) { Object.keys(o || {}).forEach(function (k) { keys[k] = 1; }); });
+    Object.keys(keys).forEach(function (k) {
+      var ta = (a.at || {})[k] || 0, tb = (b.at || {})[k] || 0, win = tb > ta ? b : a;
+      if (ta || tb) at[k] = Math.max(ta, tb);
+      if (win.s && win.s[k]) s[k] = win.s[k];
+    });
+    return { s: s, at: at, batch: Object.assign({}, b.batch || {}, a.batch || {}) };
+  }
+  function same(x, y) { return JSON.stringify([x.s, x.at]) === JSON.stringify([y.s, y.at]); }
+  function setChip(kind, text) {
+    if (!chip) return;
+    chip.className = "syncchip " + kind; chip.textContent = text;
+  }
+  function showStatus() {
+    if (!cfg) return setChip("off", "Sync: off");
+    if (syncErr) return setChip("bad", "Not synced");
+    setChip("ok", lastSync ? "Synced " + lastSync.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Syncing…");
+  }
+  function errorText(res) {
+    if (!res) return "Can't reach GitHub. Check the internet connection.";
+    if (res.status === 401) return "The access key was refused. It may have expired or been typed wrong.";
+    if (res.status === 403 || res.status === 404) return "The access key can't open " + cfg.repo + ". Check it has Contents: Read and write for that repository.";
+    return "GitHub said " + res.status + ". Try again in a minute.";
+  }
+  // Pull the shared copy, merge it with this device, and push if this device had anything new.
+  function sync() {
+    if (!cfg) return Promise.resolve();
+    busy = busy.then(function () {
+      setChip("busy", "Syncing…");
+      return api("GET").then(function (res) {
+        if (res.status === 404) return { remote: { s: {}, at: {}, batch: {} }, sha: null, missing: true };
+        if (!res.ok) throw res;
+        return res.json().then(function (j) { var r = {}; try { r = JSON.parse(b64dec(j.content)); } catch (e) {} return { remote: r, sha: j.sha }; });
+      }).then(function (got) {
+        sha = got.sha;
+        var local = { s: state.s, at: state.at, batch: state.batch };
+        var merged = merge(local, got.remote);
+        var changedHere = !same(merged, { s: state.s, at: state.at });
+        state.s = merged.s; state.at = merged.at; state.batch = merged.batch;
+        try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+        if (changedHere) render();
+        if (got.missing || !same(merged, got.remote)) return put(merged);
+      }).then(function () { syncErr = ""; lastSync = new Date(); showStatus(); })
+        .catch(function (res) { syncErr = errorText(res instanceof Response ? res : null); showStatus(); });
+    });
+    return busy;
+  }
+  function put(data) {
+    var body = { message: "Update progress", content: b64enc(JSON.stringify(data)) };
+    if (sha) body.sha = sha;
+    return api("PUT", body).then(function (res) {
+      if (res.status === 409 || res.status === 422) { sha = null; return api("GET").then(function (r) { return r.json(); }).then(function (j) { sha = j.sha; var m = merge(data, JSON.parse(b64dec(j.content))); state.s = m.s; state.at = m.at; return put(m); }); }
+      if (!res.ok) throw res;
+      return res.json().then(function (j) { sha = j.content && j.content.sha; });
+    });
+  }
+  window.WTSync = { changed: function () { if (!cfg) return; clearTimeout(pushTimer); pushTimer = setTimeout(sync, 1200); } };
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") sync(); });
+  setInterval(function () { if (document.visibilityState === "visible") sync(); }, 30000);
+
+  function connect(repo, token) {
+    cfg = { repo: repo.trim(), token: token.trim() };
+    return api("GET").then(function (res) {
+      if (!res.ok && res.status !== 404) throw res;
+      try { localStorage.setItem(SKEY, JSON.stringify(cfg)); } catch (e) {}
+      syncErr = ""; return sync().then(function () { return true; });
+    }).catch(function (res) { var msg = errorText(res instanceof Response ? res : null); cfg = null; showStatus(); throw new Error(msg); });
+  }
+  function setupLink() {
+    return location.origin + location.pathname + "#connect=" + encodeURIComponent(b64enc(JSON.stringify({ r: cfg.repo, t: cfg.token })));
+  }
+  function loadQR() {
+    if (window.QRCode) return Promise.resolve();
+    return new Promise(function (ok, bad) { var s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"; s.onload = ok; s.onerror = bad; document.head.appendChild(s); });
+  }
+  function syncPanel() {
+    panel.hidden = false;
+    if (!cfg) {
+      panel.innerHTML = '<h2 style="font-size:1.15rem">Sync between phone and computer</h2>' +
+        '<p class="hint" style="margin:0">Marks are saved to a private GitHub repository, so every device sees the same progress. Set it up once here on the computer, then scan a code with the phone.</p>' +
+        '<label for="sRepo"><b>Repository</b></label><input class="field" id="sRepo" value="py-piorg/workbook-tracker-data" autocomplete="off" spellcheck="false">' +
+        '<label for="sToken"><b>GitHub access key</b> <span class="hint">(a fine-grained token, see HOW TO USE)</span></label><input class="field" id="sToken" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">' +
+        '<div class="actions"><button class="btn small" type="button" id="sGo">Turn on sync</button><button class="btn ghost small" type="button" id="sClose">Close</button><span id="sMsg" class="hint"></span></div>';
+      document.getElementById("sGo").addEventListener("click", function () {
+        var m = document.getElementById("sMsg"); m.textContent = "Checking…";
+        connect(document.getElementById("sRepo").value, document.getElementById("sToken").value).then(function () { syncPanel(); }, function (e) { m.textContent = e.message; });
+      });
+    } else {
+      panel.innerHTML = '<h2 style="font-size:1.15rem">Sync is on</h2>' +
+        '<p class="hint" style="margin:0">' + (syncErr ? '<b style="color:#c0392b">' + esc(syncErr) + '</b> ' : "") + 'Progress is shared through <b>' + esc(cfg.repo) + '</b>. ' + (lastSync ? "Last synced " + lastSync.toLocaleTimeString() + "." : "") + '</p>' +
+        '<div><b>Add the phone:</b> open the phone camera and point it at this code. It opens the tracker with sync already turned on.</div>' +
+        '<div id="qr" class="qr" aria-label="QR code to set up sync on a phone"></div>' +
+        '<p class="hint" style="margin:0">The code contains the access key, so only show it to devices you trust.</p>' +
+        '<div class="actions"><button class="btn small" type="button" id="sNow">Sync now</button><button class="btn ghost small" type="button" id="sOff">Turn off sync on this device</button><button class="btn ghost small" type="button" id="sClose">Close</button></div>';
+      loadQR().then(function () { new window.QRCode(document.getElementById("qr"), { text: setupLink(), width: 220, height: 220, correctLevel: window.QRCode.CorrectLevel.L }); },
+        function () { document.getElementById("qr").textContent = "Couldn't load the QR code maker. Check the internet connection."; });
+      document.getElementById("sNow").addEventListener("click", function () { sync().then(syncPanel); });
+      document.getElementById("sOff").addEventListener("click", function () { cfg = null; try { localStorage.removeItem(SKEY); } catch (e) {} showStatus(); syncPanel(); });
+    }
+    document.getElementById("sClose").addEventListener("click", function () { panel.hidden = true; });
+    panel.scrollIntoView({ behavior: "smooth" });
+  }
+  if (chip) chip.addEventListener("click", syncPanel);
+
+  // phone setup link: #connect=... (read once, then removed from the address bar)
+  if (location.hash.indexOf("#connect=") === 0) {
+    var raw = location.hash.slice(9);
+    history.replaceState(null, "", location.pathname);
+    try {
+      var c = JSON.parse(b64dec(decodeURIComponent(raw)));
+      connect(c.r, c.t).then(function () { render("Sync is on. This device now shares progress with the others."); }, function (e) { render("Sync setup didn't work: " + e.message); });
+    } catch (e) { render("That setup code was incomplete. Scan it again."); }
+  } else sync();
+
+  showStatus();
   render();
 })();

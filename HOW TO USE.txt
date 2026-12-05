@@ -30,10 +30,34 @@ fix anything by hand.
 Answer keys, glossaries and standards pages are listed as "for you" with
 their page numbers, so you can print them if you want. They aren't counted.
 
-SAVING
-Marks are saved in the browser you use. To use another computer or phone,
-click "Back up or move progress", copy the code, and paste it under Restore
-on the other device.
+SYNC BETWEEN PHONE AND COMPUTER (set up once)
+Progress is saved to a private GitHub repository (py-piorg/workbook-tracker-data),
+so the phone and the computer always show the same marks.
+
+1. Make an access key (only you can do this, signed in to GitHub):
+   github.com > your picture > Settings > Developer settings >
+   Personal access tokens > Fine-grained tokens > Generate new token
+     - Name: Workbook tracker
+     - Expiration: the longest option offered (make a new one when it ends)
+     - Repository access: Only select repositories > workbook-tracker-data
+     - Permissions > Repository permissions > Contents: Read and write
+   Click "Generate token" and copy it (it starts with github_pat_).
+   This key can only read and change that one private repository.
+2. On Dad's computer, open the tracker, click "Sync: off" at the top,
+   paste the key, and click "Turn on sync". The button turns green.
+3. On the computer, click the green "Synced" button. A QR code appears.
+   Point Dad's phone camera at it and open the link. The phone is set up.
+   (The QR code contains the key, so only scan it with your own devices.)
+
+Each device syncs when it opens, every 30 seconds while it's open, and a
+moment after each change. If both change something at once, the newest
+change to each item wins and nothing else is lost.
+If the button turns red ("Not synced"), click it to see why. Usually the
+key expired: make a new one (step 1) and turn sync on again.
+
+BACKUP
+"Back up or move progress" still gives a code you can save or paste into
+another browser, with or without sync.
 
 UPDATING THE PAGE MAP (only if the PDFs change)
   python tools/pdftoc.py <English PDF> eng_pages.json
