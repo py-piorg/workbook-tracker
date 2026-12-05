@@ -1,0 +1,42 @@
+WORKBOOK PAGE TRACKER
+=====================
+Keeps track of which pages of the two printed workbooks have been printed and
+finished, so you always know which pages to print next. No lessons are on the
+site, only page numbers and lesson names.
+
+  English Mastery, Grades 3-6         (623 pages)
+  Mathematics Mastery, Grades 3-6     (1,375 pages)
+
+Online: https://py-piorg.github.io/workbook-tracker/
+
+FIRST TIME: SET WHERE SHE IS
+- Pick the book at the top.
+- In "All pages, by grade", find the next thing she should do and click
+  "Done up to here" twice. Everything before it is marked done.
+
+EACH TIME YOU PRINT
+1. "Next pages to print" shows the page numbers, e.g. 33-49.
+   Choose how many lessons to print at once (1, 2, 3, 5 or 10).
+2. Open the PDF, press Ctrl+P, choose Pages > Custom, and type those numbers
+   ("Copy pages" copies them for you). The page numbers printed in the book
+   match the PDF's page numbers.
+3. Click "I printed these". They move to "Printed, not finished yet".
+4. When she finishes them, click "Mark all of these done" (or mark them one
+   at a time). "Left off after" updates to the last finished part.
+
+The button next to each item cycles To print > Printed > Done, if you need to
+fix anything by hand.
+
+Answer keys, glossaries and standards pages are listed as "for you" with
+their page numbers, so you can print them if you want. They aren't counted.
+
+SAVING
+Marks are saved in the browser you use. To use another computer or phone,
+click "Back up or move progress", copy the code, and paste it under Restore
+on the other device.
+
+UPDATING THE PAGE MAP (only if the PDFs change)
+  python tools/pdftoc.py <English PDF> eng_pages.json
+  python tools/pdftoc.py <Math PDF> math_pages.json
+  python tools/parse_books.py eng_pages.json math_pages.json books.json
+then rebuild books.js from books.json (needs the pypdf package).

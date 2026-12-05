@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Workbook Page Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap">
+<style>
+/* Layout: one column. Book tabs on top; per book a "next to print" card, then grades as collapsible lists of page ranges. */
+:root{
+  --bg:#f2f4f7; --card:#ffffff; --ink:#18202b; --muted:#5b6575; --line:#dde2ea;
+  --accent:#0d6e7f; --accent-ink:#ffffff; --accent-soft:#dff1f3;
+  --printed:#b45309; --printed-soft:#fdf0dc; --done:#1f8a52; --done-soft:#dcf3e6;
+  --display:"Bricolage Grotesque","Segoe UI",system-ui,sans-serif;
+  --body:"Inter","Segoe UI",system-ui,sans-serif;
+  --mono:"Bricolage Grotesque","Segoe UI",system-ui,sans-serif;
+  --radius:14px; --shadow:0 1px 2px rgba(24,32,43,.06),0 4px 14px rgba(24,32,43,.06);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f141a; --card:#18202a; --ink:#e7ecf2; --muted:#9aa6b6; --line:#2a3442;
+  --accent:#5cc6d6; --accent-ink:#06222a; --accent-soft:#16343b;
+  --printed:#f0a54a; --printed-soft:#3a2a14; --done:#4fd18b; --done-soft:#153526;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 14px rgba(0,0,0,.25); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f141a; --card:#18202a; --ink:#e7ecf2; --muted:#9aa6b6; --line:#2a3442;
+  --accent:#5cc6d6; --accent-ink:#06222a; --accent-soft:#16343b;
+  --printed:#f0a54a; --printed-soft:#3a2a14; --done:#4fd18b; --done-soft:#153526;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 14px rgba(0,0,0,.25); color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 var(--body)}
+h1,h2,h3{font-family:var(--display);font-weight:800;line-height:1.15;margin:0;text-wrap:balance}
+button{font:inherit;cursor:pointer}
+a{color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:6px}
+.wrap{max-width:900px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header.top{background:var(--card);border-bottom:1px solid var(--line)}
+header.top .wrap{display:flex;align-items:center;gap:14px;padding-block:14px;flex-wrap:wrap}
+.brand{display:flex;gap:10px;align-items:center;font-family:var(--display);font-weight:800;font-size:1.2rem;flex:1;min-width:0}
+.brand svg{flex:none}
+.iconbtn{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-block:18px 14px}
+.tab{flex:1 1 220px;display:grid;gap:6px;text-align:left;padding:14px 16px;border-radius:var(--radius);border:2px solid var(--line);background:var(--card);color:var(--ink)}
+.tab[aria-selected="true"]{border-color:var(--accent);box-shadow:var(--shadow)}
+.tab b{font-family:var(--display);font-size:1.1rem}
+.tab small{color:var(--muted)}
+.bar{height:8px;border-radius:999px;background:var(--line);overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.bar .d{background:var(--done)} .bar .p{background:var(--printed)}
+main{padding-bottom:60px;display:grid;gap:16px}
+.card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+.eyebrow{font-size:.78rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.next h2{font-size:1.35rem;margin:4px 0 10px}
+.leftoff{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;color:var(--muted);margin-bottom:12px}
+.leftoff b{color:var(--ink)}
+.pages{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:14px;border-radius:12px;background:var(--accent-soft);margin-block:10px}
+.pages .range{font-family:var(--mono);font-weight:800;font-variant-numeric:tabular-nums;font-size:clamp(1.3rem,4vw,1.9rem);letter-spacing:.02em;flex:1;min-width:0;overflow-wrap:anywhere}
+.pages .range small{display:block;font-family:var(--body);font-size:.85rem;font-weight:400;color:var(--muted);letter-spacing:0}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border-radius:10px;border:0;background:var(--accent);color:var(--accent-ink);font-weight:700;text-decoration:none}
+.btn.ghost{background:transparent;color:var(--accent);border:2px solid var(--accent-soft)}
+.btn.small{padding:6px 11px;font-size:.88rem}
+.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.batch{display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--muted)}
+.batch select{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.batchlist{margin:8px 0 0;padding-left:20px;color:var(--muted);font-size:.93rem}
+.hint{font-size:.88rem;color:var(--muted);margin:8px 0 0}
+.msg{font-weight:700;color:var(--done)}
+.queue h2,.grades h2{font-size:1.15rem;margin-bottom:8px}
+.grade{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
+.grade > summary{list-style:none;cursor:pointer;padding:14px 18px;display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:center}
+.grade > summary::-webkit-details-marker{display:none}
+.grade > summary h3{font-size:1.1rem}
+.grade > summary .count{font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+.grade > summary .bar{grid-column:1/-1}
+.sec{border-top:1px solid var(--line)}
+.sec h4{margin:0;padding:10px 18px 4px;font-size:.82rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:8px 18px;border-top:1px solid var(--line)}
+.sec h4 + .row{border-top:0}
+.row .t{min-width:0}
+.row .t small{display:block;color:var(--muted);font-family:var(--mono);font-size:.82rem}
+.row.ref .t{color:var(--muted)}
+.status{min-width:104px;padding:6px 10px;border-radius:999px;border:2px solid var(--line);background:transparent;color:var(--muted);font-weight:700;font-size:.85rem}
+.status.printed{border-color:var(--printed);background:var(--printed-soft);color:var(--printed)}
+.status.done{border-color:var(--done);background:var(--done-soft);color:var(--done)}
+.row.is-next{background:var(--accent-soft)}
+.more{background:none;border:0;color:var(--muted);font-size:.82rem;text-decoration:underline;padding:4px}
+.tag{font-family:var(--body);font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:999px;background:var(--line);color:var(--muted);margin-left:6px}
+footer{border-top:1px solid var(--line);color:var(--muted);font-size:.88rem}
+footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between;padding-block:18px}
+.linkbtn{background:none;border:0;color:var(--muted);text-decoration:underline;padding:0}
+.tools{display:grid;gap:10px}
+.tools textarea{width:100%;font:13px/1.4 Consolas,ui-monospace,monospace;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);word-break:break-all}
+.confirm{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.danger{background:#c0392b;color:#fff}
+@media (max-width:560px){.row{grid-template-columns:1fr auto}.row .status{grid-row:1/3;grid-column:2}.row .t{grid-column:1}.row .more{grid-column:1;justify-self:start}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect x="4" y="3" width="17" height="22" rx="2" fill="var(--accent)"/><rect x="9" y="7" width="17" height="22" rx="2" fill="var(--card)" stroke="var(--accent)" stroke-width="2"/><path d="M13 14h9M13 18h9M13 22h6" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg><span>Workbook Page Tracker</span></div>
+    <button class="iconbtn" id="themeBtn" type="button" aria-label="Change theme">◐</button>
+  </div>
+</header>
+<div class="wrap">
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <main id="app"></main>
+  <section class="card tools" id="toolsPanel" hidden></section>
+</div>
+<footer>
+  <div class="wrap">
+    <span>Tracks which pages are printed and finished. Saved in this browser only.</span>
+    <span style="display:flex;gap:16px;flex-wrap:wrap">
+      <button class="linkbtn" id="backupBtn" type="button">Back up or move progress</button>
+      <span id="resetArea"></span>
+    </span>
+  </div>
+</footer>
+<script src="books.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
