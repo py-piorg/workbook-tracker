@@ -14,6 +14,18 @@ FIRST TIME: SET WHERE SHE IS
 - In "All pages, by grade", find the next thing she should do and click
   "Done up to here" twice. Everything before it is marked done.
 
+PRINT STRAIGHT FROM THE BOOK (optional, once per device)
+- On each book's tab, click "Add the PDF" and choose that book's PDF file.
+  The tracker checks the page count (623 for English, 1,375 for Math) and
+  puts the file under the right book.
+- The file is kept in that browser's storage on that device only. It is
+  not uploaded anywhere and not synced, so add it on each device you print
+  from. "Remove" takes it off the device.
+- Then "Print these pages" opens the print window with exactly the next
+  pages, and every item in the list has its own "Print" button (including
+  the answer keys). On a phone it opens the pages so you can print or
+  share them from there.
+
 EACH TIME YOU PRINT
 1. "Next pages to print" shows the page numbers, e.g. 33-49.
    Choose how many lessons to print at once (1, 2, 3, 5 or 10).

@@ -93,12 +93,14 @@
     if (batch.length) {
       h += '<div class="batch"><label for="batchSize">Print the next</label><select id="batchSize">' + [1, 2, 3, 5, 10].map(function (k) { return '<option value="' + k + '"' + (k === n ? " selected" : "") + '>' + k + '</option>'; }).join("") + '</select><span>lesson' + (n === 1 ? "" : "s") + '</span></div>' +
         '<div class="pages"><div class="range" id="rangeText">' + esc(ranges(batch)) + '<small>' + pagesOf(batch) + ' pages · Grade ' + batch[0].grade.grade + (batch[batch.length - 1].grade !== batch[0].grade ? "–" + batch[batch.length - 1].grade.grade : "") + '</small></div>' +
+        (files[b.id] ? '<button class="btn" type="button" id="printBatch">Print these pages</button>' : "") +
         '<button class="btn ghost" type="button" id="copyRange">Copy pages</button></div>' +
         '<ul class="batchlist">' + batch.map(function (it) { return '<li>' + esc(it.title) + ' <span>(' + pagesLabel(it) + ')</span></li>'; }).join("") + '</ul>' +
         '<div class="actions" style="margin-top:12px"><button class="btn" type="button" id="markPrinted">I printed these</button>' + (msg ? '<span class="msg" role="status">' + esc(msg) + '</span>' : "") + '</div>' +
-        '<p class="hint">In the print window, choose <b>Pages → Custom</b> and type the numbers above. The page numbers printed in the book match the PDF page numbers.</p>';
+        (files[b.id] ? '<p class="hint"><b>Print these pages</b> opens a print window with only these pages. After printing, click <b>I printed these</b>.</p>'
+          : '<p class="hint">In the print window, choose <b>Pages → Custom</b> and type the numbers above. The page numbers printed in the book match the PDF page numbers.</p>');
     } else if (msg) h += '<p class="msg" role="status">' + esc(msg) + '</p>';
-    h += '</section>';
+    h += fileBar(b) + '</section>';
 
     h += '<section class="card queue"><h2>Printed, not finished yet' + (printed.length ? " (" + printed.length + ")" : "") + '</h2>' +
       (printed.length ? '<div>' + printed.map(rowHTML).join("") + '</div><div class="actions" style="margin-top:10px"><button class="btn ghost small" type="button" id="allDone">Mark all of these done</button></div>'
@@ -150,17 +152,130 @@
     app.querySelectorAll("details.grade").forEach(function (d) {
       d.addEventListener("toggle", function () { state.open[d.getAttribute("data-g")] = d.open; save(); });
     });
+    var pb = document.getElementById("printBatch");
+    if (pb) pb.addEventListener("click", function () { printPages(b, batch, "pages " + ranges(batch)); });
+    app.querySelectorAll(".rowprint").forEach(function (btn) {
+      btn.addEventListener("click", function () { var it = byId(btn.getAttribute("data-id")); printPages(it.book, [it], it.title); });
+    });
+    var fi = document.getElementById("fileIn");
+    if (fi) fi.addEventListener("change", function () { if (fi.files[0]) addFile(b, fi.files[0]); });
+    var rf = document.getElementById("removeFile");
+    if (rf) rf.addEventListener("click", function () { removeFile(b); });
+  }
+
+  // ---------- the book PDFs (kept on this device only) ----------
+  // Saved in this browser's storage so they only need adding once per device.
+  // They are never uploaded or synced.
+  var files = {}, bytesCache = {};
+  function idb() {
+    return new Promise(function (ok, bad) {
+      var r = indexedDB.open("workbook-tracker-files", 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore("files"); };
+      r.onsuccess = function () { ok(r.result); }; r.onerror = function () { bad(r.error); };
+    });
+  }
+  function idbDo(mode, fn) {
+    return idb().then(function (db) { return new Promise(function (ok, bad) {
+      var tx = db.transaction("files", mode), st = tx.objectStore("files"), req = fn(st);
+      tx.oncomplete = function () { ok(req && req.result); }; tx.onerror = function () { bad(tx.error); };
+    }); });
+  }
+  function loadFileList() {
+    return idbDo("readonly", function (st) { return st.getAll(); }).then(function (list) {
+      (list || []).forEach(function (f) { files[f.book] = { name: f.name, pages: f.pages, size: f.size }; });
+    }).catch(function () {});
+  }
+  function getBytes(b) {
+    if (bytesCache[b.id]) return Promise.resolve(bytesCache[b.id]);
+    return idbDo("readonly", function (st) { return st.get(b.id); }).then(function (f) { if (!f) throw new Error("missing"); bytesCache[b.id] = f.bytes; return f.bytes; });
+  }
+  var pdfLibLoading = null;
+  function loadPdfLib() {
+    if (window.PDFLib) return Promise.resolve();
+    if (!pdfLibLoading) pdfLibLoading = new Promise(function (ok, bad) {
+      var s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";
+      s.onload = ok; s.onerror = function () { pdfLibLoading = null; bad(new Error("Couldn't load the PDF tool. Check the internet connection.")); };
+      document.head.appendChild(s);
+    });
+    return pdfLibLoading;
+  }
+  function fileBar(b) {
+    var f = files[b.id];
+    if (f) return '<div class="filebar"><span><b>✓ Book file added</b> on this device: ' + esc(f.name) + ' (' + f.pages + ' pages)</span>' +
+      '<span class="actions"><label class="btn ghost small" for="fileIn">Replace</label><input type="file" id="fileIn" accept="application/pdf,.pdf" hidden>' +
+      '<button class="btn ghost small" type="button" id="removeFile">Remove</button></span></div>';
+    return '<div class="filebar"><span><b>Print straight from the book:</b> add the ' + esc(b.title.split(",")[0]) + ' PDF once and the tracker prints exactly the right pages. It stays on this device and isn\'t uploaded anywhere.</span>' +
+      '<span class="actions"><label class="btn small" for="fileIn">Add the PDF</label><input type="file" id="fileIn" accept="application/pdf,.pdf" hidden></span></div>';
+  }
+  function addFile(b, file) {
+    render("Reading " + file.name + "…");
+    var buf;
+    file.arrayBuffer().then(function (ab) { buf = ab; return loadPdfLib(); })
+      .then(function () { return window.PDFLib.PDFDocument.load(buf, { ignoreEncryption: true }); })
+      .then(function (doc) {
+        var n = doc.getPageCount();
+        // if this is the other book's file, put it there instead
+        var target = BOOKS.filter(function (x) { return x.pages === n; })[0];
+        if (!target) throw new Error("This PDF has " + n + " pages, but the books have " + BOOKS.map(function (x) { return x.pages; }).join(" and ") + ". Please choose " + b.file + ".");
+        var rec = { book: target.id, name: file.name, pages: n, size: file.size, bytes: buf };
+        return idbDo("readwrite", function (st) { return st.put(rec, target.id); }).then(function () {
+          files[target.id] = { name: file.name, pages: n, size: file.size }; bytesCache[target.id] = buf;
+          if (target !== b) { state.tab = target.id; save(); }
+          render("Added " + file.name + (target !== b ? " (that's the " + target.title + " file, so it was added there)" : "") + ". You can now print pages straight from it.");
+        });
+      })
+      .catch(function (e) { render(e && e.message && e.message.indexOf("pages") > 0 ? e.message : "Couldn't read that file as a PDF. " + (e && e.message ? e.message : "")); });
+  }
+  function removeFile(b) {
+    idbDo("readwrite", function (st) { return st.delete(b.id); }).then(function () { delete files[b.id]; delete bytesCache[b.id]; render("Removed the book file from this device."); });
+  }
+  var touch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  // Make a small PDF of just these pages and open the print window (phones: open it to print or share).
+  function printPages(b, items, label) {
+    var win = touch ? window.open("", "_blank") : null; // open right away so the phone doesn't block it
+    var pages = [];
+    items.slice().sort(function (x, y) { return x.start - y.start; }).forEach(function (it) { for (var p = it.start; p <= it.end; p++) if (pages.indexOf(p - 1) < 0) pages.push(p - 1); });
+    showMsg("Getting " + pages.length + " page" + (pages.length === 1 ? "" : "s") + " ready…");
+    Promise.all([getBytes(b), loadPdfLib()]).then(function (r) {
+      var PDF = window.PDFLib.PDFDocument;
+      return PDF.load(r[0], { ignoreEncryption: true }).then(function (src) {
+        return PDF.create().then(function (out) {
+          return out.copyPages(src, pages).then(function (copied) { copied.forEach(function (p) { out.addPage(p); }); out.setTitle(b.title + " - " + label); return out.save(); });
+        });
+      });
+    }).then(function (bytes) {
+      var url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      if (win) { win.location.href = url; showMsg("Opened " + label + ". Use the share or print button there."); return; }
+      var old = document.getElementById("printFrame"); if (old) old.remove();
+      var fr = document.createElement("iframe"); fr.id = "printFrame"; fr.className = "printframe"; fr.title = "Pages to print"; fr.src = url;
+      fr.onload = function () {
+        setTimeout(function () {
+          try { fr.contentWindow.focus(); fr.contentWindow.print(); showMsg("Print window opened for " + label + ". After printing, click “I printed these”."); }
+          catch (e) { window.open(url, "_blank"); showMsg("Opened " + label + " in a new tab. Print it from there."); }
+        }, 300);
+      };
+      document.body.appendChild(fr);
+    }).catch(function (e) {
+      if (win) win.close();
+      showMsg(e && e.message === "missing" ? "The book file isn't on this device yet. Add the PDF first." : (e && e.message) || "Couldn't make the pages to print.");
+    });
+  }
+  function showMsg(t) {
+    var el = document.getElementById("printMsg");
+    if (!el) { el = document.createElement("div"); el.id = "printMsg"; el.className = "toastmsg"; el.setAttribute("role", "status"); document.body.appendChild(el); }
+    el.textContent = t; el.hidden = false; clearTimeout(showMsg.t); showMsg.t = setTimeout(function () { el.hidden = true; }, 7000);
   }
 
   var index = {}; BOOKS.forEach(function (b) { b.items.forEach(function (it) { index[it.id] = it; }); });
   function byId(id) { return index[id]; }
 
   function rowHTML(it, nextId) {
-    if (it.ref) return '<div class="row ref"><span></span><span class="t">' + esc(it.title) + '<span class="tag">for you</span><small>' + pagesLabel(it) + ' · Grade ' + it.grade.grade + '</small></span><span></span></div>';
+    var pr = files[it.book.id] ? '<button class="rowprint" type="button" data-id="' + it.id + '">Print</button>' : "";
+    if (it.ref) return '<div class="row ref"><span></span><span class="t">' + esc(it.title) + '<span class="tag">for you</span><small>' + pagesLabel(it) + ' · Grade ' + it.grade.grade + '</small></span><span class="rowbtns">' + pr + '</span></div>';
     var v = st(it);
     return '<div class="row' + (it.id === nextId ? " is-next" : "") + '"><button class="status ' + (v === "p" ? "printed" : v === "d" ? "done" : "") + '" type="button" data-id="' + it.id + '" title="Click to change: To print → Printed → Done">' + (v === "d" ? "✓ " : "") + LABEL[v] + '</button>' +
       '<span class="t">' + esc(it.title) + (it.id === nextId ? '<span class="tag">next</span>' : "") + '<small>' + pagesLabel(it) + ' · Grade ' + it.grade.grade + (v ? " · " + LABEL[v].toLowerCase() + " " + date(state.at[it.id]) : "") + '</small></span>' +
-      '<button class="more" type="button" data-id="' + it.id + '">Done up to here</button></div>';
+      '<span class="rowbtns">' + pr + '<button class="more" type="button" data-id="' + it.id + '">Done up to here</button></span></div>';
   }
 
   // ---------- theme ----------
@@ -349,4 +464,5 @@
 
   showStatus();
   render();
+  loadFileList().then(function () { if (Object.keys(files).length) render(); });
 })();
